@@ -3,13 +3,13 @@
 // ---- START VEXCODE CONFIGURED DEVICES ----
 // Robot Configuration:
 // [Name]               [Type]        [Port(s)]
-// Controller1          controller                    
-// LF                   motor         3               
-// LB                   motor         8               
-// RB                   motor         5               
-// RF                   motor         7               
-// clamp                motor         6               
-// arm                  motor_group   4, 15           
+// Controller1          controller
+// LF                   motor         3
+// LB                   motor         8
+// RB                   motor         5
+// RF                   motor         7
+// clamp                motor         6
+// arm                  motor_group   4, 15
 // ---- END VEXCODE CONFIGURED DEVICES ----
 
 #include <cmath>
@@ -23,7 +23,10 @@ const double SQRT2 = std::sqrt(2.0);
 const double DEADBAND = 5.0;
 const double TURN_GAIN = 1.0;
 
-//死區5%
+//這裡要測完再調參數
+const double TURN_K = 1.5;
+
+// 死區5%
 
 double deadband(double x) {
     if(std::abs(x) <= DEADBAND) {
@@ -39,6 +42,8 @@ double deadband(double x) {
            / (100.0 - DEADBAND) * 100.0;
 }
 
+// 馬達控制
+
 void drive(motor& mot, double pwr) {
     if(pwr > 0) {
         mot.spin(forward, pwr, percent);
@@ -51,8 +56,7 @@ void drive(motor& mot, double pwr) {
     }
 }
 
-//drivetrain
-
+// drivetrain
 void driveChassis(double targetX,
                   double targetY,
                   double rotation) {
@@ -87,6 +91,8 @@ void driveChassis(double targetX,
     drive(RF, pwrRF);
 }
 
+// 底盤停止
+
 void stopChassis() {
     LF.stop(brake);
     LB.stop(brake);
@@ -94,7 +100,7 @@ void stopChassis() {
     RB.stop(brake);
 }
 
-//Clamp
+// Clamp
 
 void controlClamp() {
     bool r1 = Controller1.ButtonR1.pressing();
@@ -111,23 +117,48 @@ void controlClamp() {
     }
 }
 
-//arm
+// Arm
 
 void drivearm() {
-  bool r1 = Controller1.ButtonL1.pressing(); 
-  bool r2 = Controller1.ButtonL2.pressing(); 
+    bool l1 = Controller1.ButtonL1.pressing();
+    bool l2 = Controller1.ButtonL2.pressing();
 
-  if(r1 && !r2) {
-    arm.spin(forward,50,percent);  
-  }else if(r2 && !r1) {
-    arm.spin(reverse, 50, percent);
-  }
-  else {
-    arm.stop(hold);
-  }
+    if(l1 && !l2) {
+        arm.spin(forward, 50, percent);
+    }
+    else if(l2 && !l1) {
+        arm.spin(reverse, 50, percent);
+    }
+    else {
+        arm.stop(hold);
+    }
 }
 
-void driveForTime(double x, //傳入毫秒
+// ---------- Encoder ----------
+
+// Encoder 歸零
+
+void resetEncoders() {
+    LF.setPosition(0, degrees);
+    LB.setPosition(0, degrees);
+    RF.setPosition(0, degrees);
+    RB.setPosition(0, degrees);
+}
+
+//平均Encoder角度
+
+double getTurnEncoder() {
+    return (
+          LF.position(degrees)
+        + LB.position(degrees)
+        - RF.position(degrees)
+        - RB.position(degrees)
+    ) / 4.0;
+}
+
+//定時控制
+
+void driveForTime(double x,
                   double y,
                   double rotation,
                   int duration) {
@@ -139,42 +170,78 @@ void driveForTime(double x, //傳入毫秒
     stopChassis();
 }
 
-//----------以下是測試功能---------
+// ----------(測試功能))定角旋轉----------
+
 void turnForAngle(double pwr, double angle) {
 
-    const double K = 1000.0 * 30.0 / 90.0; // 這個k要拿實際結果算
+    pwr = std::min(std::abs(pwr), 100.0);
 
-    pwr = std::abs(pwr);
-
-    if(pwr == 0 || angle == 0) return;
-
-    int duration = std::round(K * std::abs(angle) / pwr);
-
-    if(angle > 0) {
-        driveForTime(0, 0, pwr, duration);
+    if(pwr == 0 || angle == 0) {
+        stopChassis();
+        return;
     }
-    else {
-        driveForTime(0, 0, -pwr, duration);
+
+    //Encoder歸零
+    resetEncoders();
+
+    //目標角度
+    double target = std::abs(angle) * TURN_K;
+
+    double direction = 1.0;
+
+    if(angle < 0) {
+        direction = -1.0;
     }
+
+    driveChassis(0, 0, direction * pwr);
+
+    for(int i = 0; i < 300; i++) {
+
+        if(!Competition.isEnabled()) {
+            break;
+        }
+
+        double current = getTurnEncoder() * direction;
+
+        if(current >= target) {
+            break;
+        }
+
+        wait(10, msec);
+    }
+
+    stopChassis();
 }
-//-----------------------------
+
+// ---------- 測試功能 ----------
+
+void tt() {
+    static bool lastLeft = false;
+    static bool lastRight = false;
+
+    bool t1 = Controller1.ButtonLeft.pressing();
+    bool t2 = Controller1.ButtonRight.pressing();
+
+    if(t1 && !lastLeft && !t2) {
+        turnForAngle(20, -90);
+    }
+
+    else if(t2 && !lastRight && !t1) {
+        turnForAngle(20, 90);
+    }
+
+    lastLeft = t1;
+    lastRight = t2;
+}
+//-------------------------------------
+
+
+//Init
 
 void pre_auton() {
     vexcodeInit();
+    resetEncoders();
 }
-
-//-----------------以下仰賴為測試功能--------------
-void tt() {
-  bool t1 = Controller1.ButtonLeft.pressing(); 
-  bool t2 = Controller1.ButtonRight.pressing(); 
-
-  if(t1 && !t2) {
-    turnForAngle(100,-90);   
-  }else if(t2 && !t1) {
-    turnForAngle(100,90); 
-  }
-}
-//----------------------------------------------
 
 //自動
 
@@ -201,14 +268,17 @@ void usercontrol() {
 
         driveChassis(targetX, targetY, rotation);
 
-        drivearm();  
+        drivearm();
         controlClamp();
-        tt(); 
+
+        tt();
+
         wait(20, msec);
     }
 }
 
 //主函式
+
 int main() {
 
     Competition.autonomous(autonomous);
